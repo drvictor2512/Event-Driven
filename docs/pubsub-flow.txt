@@ -1,0 +1,71 @@
+CinéBook — Pub/Sub Communication Flow (simple explanation)
+
+Mục tiêu
+-------
+Giải thích cách các microservice trong dự án (booking_service, payment_service, booking_service, user_service, movie_service) giao tiếp với nhau bằng mô hình pub/sub (publish/subscribe) dùng Redis, dành cho sinh viên năm 3.
+
+Khái niệm cơ bản
+-----------------
+- Pub/Sub là một kiểu giao tiếp bất đồng bộ: "người gửi" (publisher) phát (publish) một sự kiện vào một "kênh" (channel); nhiều "người nghe" (subscribers) có thể đăng ký (subscribe) để nhận các sự kiện trên kênh đó.
+- Redis cung cấp cơ chế pub/sub rất đơn giản: publish(channel, message) và subscribe(channel).
+- Lợi ích: tách rời dịch vụ — publisher không cần biết bên nào sẽ xử lý sự kiện; chỉ cần phát sự kiện.
+
+Các sự kiện chính trong project
+-------------------------------
+1. BOOKING_CREATED
+   - Ai publish: booking_service khi một booking được tạo (status = PENDING).
+   - Ai subscribe: payment_service (listener xử lý thanh toán giả lập).
+   - Mục đích: thông báo "có booking mới cần thanh toán".
+
+2. PAYMENT_COMPLETED
+   - Ai publish: payment_service khi thanh toán giả lập thành công.
+   - Ai subscribe: booking_service (cập nhật booking.status = SUCCESS).
+   - Mục đích: thông báo booking đã được thanh toán thành công.
+
+3. BOOKING_FAILED
+   - Ai publish: payment_service khi thanh toán giả lập thất bại.
+   - Ai subscribe: booking_service (cập nhật booking.status = FAILED).
+   - Mục đích: thông báo thanh toán thất bại để có thể retry.
+
+Luồng đơn giản (sequence)
+-------------------------
+1. Người dùng bấm "Đặt vé" -> frontend gọi POST /bookings ở booking_service.
+2. booking_service tạo bản ghi booking (status = PENDING) và publish event BOOKING_CREATED với payload (JSON):
+   {
+     event: 'BOOKING_CREATED',
+     data: { bookingId, userId, userName, movieId, movieTitle, seats, totalPrice },
+     timestamp: '...'
+   }
+3. payment_service (subscriber của BOOKING_CREATED) nhận message, chạy processPayment(bookingData): giả lập delay (1-3s) và quyết định success/fail.
+4a. Nếu success: payment_service publish event PAYMENT_COMPLETED với dữ liệu (có transactionId).
+4b. Nếu fail: payment_service publish event BOOKING_FAILED với lý do.
+5. booking_service (subscriber của PAYMENT_COMPLETED / BOOKING_FAILED) nhận event tương ứng và update booking.status = SUCCESS hoặc FAILED.
+6. Frontend (MyBookings) thường xuyên poll API GET /bookings để thấy status thay đổi — hoặc có thể dùng WebSocket / SSE nếu muốn realtime thật.
+
+Kịch bản thực tế và lưu ý
+------------------------
+- Redis phải chạy (chạy cục bộ hoặc Docker). Nếu Redis không sẵn sàng, payment_service không thể subscribe -> events sẽ không được xử lý, booking sẽ mãi PENDING.
+- Để demo nhanh mà không cần Redis, có thể cho payment_service fallback tự xử lý (nhưng điều này làm mất mô hình pub/sub và tính tách rời).
+- Khi chạy nhiều instance của một service, pub/sub vẫn hoạt động: tất cả subscribers trên cùng channel đều nhận message.
+- Message không được lưu (fire-and-forget): nếu subscriber offline khi message được publish, nó sẽ lỡ event. Nếu cần đảm bảo delivery, dùng message broker có persistence (RabbitMQ, Kafka) hoặc lưu event vào DB + retry logic.
+
+Triển khai & kiểm tra nhanh
+---------------------------
+- Start Redis (Docker):
+  docker run -d --name redis -p 6379:6379 redis
+
+- Start services (mỗi thư mục):
+  cd booking_service && npm start
+  cd payment_service && npm start
+  cd user_service && npm start
+  cd movie_service && npm start
+  cd frontend && npm run dev
+
+
+Tổng kết ngắn gọn
+------------------
+- Publisher: tạo và phát event (ví dụ booking_service phát BOOKING_CREATED khi tạo booking).
+- Subscriber: nghe event và xử lý (ví dụ payment_service xử lý thanh toán và publish kết quả).
+- Broker (Redis pub/sub): cầu nối, truyền message nhanh nhưng không đảm bảo lưu trữ.
+
+File này nằm tại: docs/pubsub-flow.txt

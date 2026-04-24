@@ -1,0 +1,19 @@
+{
+  "name": "payment_service",
+  "version": "1.0.0",
+  "description": "Payment & Notification Service - listens to BOOKING_CREATED, processes payment, publishes result events",
+  "main": "index.js",
+  "scripts": {
+    "start": "nodemon index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "ioredis": "^5.3.2",
+    "nodemon": "^3.1.14"
+  }
+}
